@@ -124,24 +124,32 @@ async function loadMesh(g){
   const ds=new DecompressionStream('deflate-raw');
   const txt=await new Response(r.body.pipeThrough(ds)).text(); return JSON.parse(txt);
 }
-function mountGL(host,mesh,cur){
+async function mountGL(host,mesh,cur){
   const cv=document.createElement('canvas'); cv.style.cssText='width:100%;aspect-ratio:1/1;display:block;touch-action:none;border-radius:10px';
   host.innerHTML=''; host.appendChild(cv);
   const gl=cv.getContext('webgl',{antialias:true}); if(!gl) throw 0;
   const showDoors=!!(mesh.p[cur]&&mesh.p[cur].d);
-  const pos=[],nor=[],colr=[],hotPos=[],hotNor=[],lines=[];
+  const MTX=mesh.mt||{}; const imgs={};
+  await Promise.all(Object.keys(MTX).map(k=>new Promise(r=>{const im=new Image(); im.onload=()=>{imgs[k]=im;r();}; im.onerror=()=>r(); im.src='textures/'+k+'.png';})));
+  const B={}; const bt=k=>B[k]||(B[k]={pos:[],nor:[],col:[],uv:[]});
+  const hotPos=[],hotNor=[],lines=[]; let total=0;
   const hexc=h=>[parseInt(h.slice(0,2),16)/255,parseInt(h.slice(2,4),16)/255,parseInt(h.slice(4,6),16)/255];
   let mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9];
   mesh.p.forEach((p,pi)=>{
     if(p.d&&!showDoors) return;
-    const V=p.v, T=p.t, hot=pi===cur, c0=hexc(/^[0-9a-f]{6}$/i.test(p.c||'')?p.c:'d8c79a');
+    const V=p.v, T=p.t, hot=pi===cur, bk=(p.x&&imgs[p.x])?p.x:'', tx=bk?MTX[bk]:[60,60], bb=bt(bk);
+    const ext=[0,1,2].map(k=>{let a=1e9,b=-1e9;for(let j=k;j<V.length;j+=3){a=Math.min(a,V[j]);b=Math.max(b,V[j]);}return b-a;});
+    const c0=hexc(/^[0-9a-f]{6}$/i.test(p.c||'')?p.c:'d8c79a');
     const edges=new Map();
     for(let i=0;i<T.length;i+=3){
       const ia=T[i]*3,ib=T[i+1]*3,ic=T[i+2]*3;
       const a=[V[ia]/10,V[ia+1]/10,V[ia+2]/10],b=[V[ib]/10,V[ib+1]/10,V[ib+2]/10],c=[V[ic]/10,V[ic+1]/10,V[ic+2]/10];
       const u=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],v=[c[0]-a[0],c[1]-a[1],c[2]-a[2]];
       let n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]]; const L=Math.hypot(...n)||1; n=n.map(x=>x/L);
-      [a,b,c].forEach(q=>{pos.push(...q);nor.push(...n);colr.push(...(hot?[c0[0]*.45+.12,c0[1]*.45+.30,c0[2]*.45+.65]:c0));
+      const ka=Math.abs(n[0])>=Math.abs(n[1])&&Math.abs(n[0])>=Math.abs(n[2])?0:(Math.abs(n[1])>=Math.abs(n[2])?1:2);
+      let ax=[0,1,2].filter(k=>k!==ka); if(ext[ax[0]]<ext[ax[1]]) ax=[ax[1],ax[0]];   // grain along the longer side
+      [a,b,c].forEach(q=>{bb.pos.push(...q);bb.nor.push(...n);bb.col.push(...(hot?[c0[0]*.45+.12,c0[1]*.45+.30,c0[2]*.45+.65]:c0));
+        bb.uv.push(q[ax[0]]/tx[0],q[ax[1]]/tx[1]); total++;
         for(let k=0;k<3;k++){mn[k]=Math.min(mn[k],q[k]);mx[k]=Math.max(mx[k],q[k]);}});
       if(hot){ [a,b,c].forEach(q=>{hotPos.push(...q);hotNor.push(...n);}); }
       [[T[i],T[i+1],a,b],[T[i+1],T[i+2],b,c],[T[i+2],T[i],c,a]].forEach(([x,y,P,Q])=>{
@@ -150,16 +158,20 @@ function mountGL(host,mesh,cur){
     edges.forEach(e=>{ let crease=e.n.length!==2 || (e.n[0][0]*e.n[1][0]+e.n[0][1]*e.n[1][1]+e.n[0][2]*e.n[1][2])<0.94;
       if(crease) {const lc=hot?[.1,.35,.85]:[.12,.1,.08]; lines.push(...e.P,...lc,...e.Q,...lc);} });
   });
-  if(!pos.length) throw 0;
+  if(!total) throw 0;
   const ctr=[0,1,2].map(k=>(mn[k]+mx[k])/2), rad=Math.hypot(mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2])/2;
   const mk=(vs,fs)=>{const p=gl.createProgram();[[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]].forEach(([t,src])=>{const sh=gl.createShader(t);gl.shaderSource(sh,src);gl.compileShader(sh);gl.attachShader(p,sh);});gl.linkProgram(p);return p;};
-  const prog=mk(`attribute vec3 p;attribute vec3 n;attribute vec3 c;uniform mat4 m;varying vec3 vc;varying float vl;
-    void main(){gl_Position=m*vec4(p,1.);vec3 L=normalize(vec3(.35,-.55,.75));vl=.52+.48*abs(dot(normalize(n),L));vc=c;}`,
-    `precision mediump float;varying vec3 vc;varying float vl;uniform float a;void main(){gl_FragColor=vec4(vc*vl,a);}`);
+  const prog=mk(`attribute vec3 p;attribute vec3 n;attribute vec3 c;attribute vec2 t;uniform mat4 m;varying vec3 vc;varying float vl;varying vec2 vt;
+    void main(){gl_Position=m*vec4(p,1.);vec3 L=normalize(vec3(.35,-.55,.75));vl=.52+.48*abs(dot(normalize(n),L));vc=c;vt=t;}`,
+    `precision mediump float;varying vec3 vc;varying float vl;varying vec2 vt;uniform float a;uniform float ut;uniform sampler2D tx;void main(){vec3 b=vc;if(ut>.5){vec3 tc=texture2D(tx,fract(vt)).rgb; b=(vc.b>vc.r+.25)?mix(tc,vc,.5):tc;}gl_FragColor=vec4(b*vl,a);}`);
   const lprog=mk(`attribute vec3 p;attribute vec3 c;uniform mat4 m;varying vec3 vc;void main(){gl_Position=m*vec4(p,1.);gl_Position.z-=.0006*gl_Position.w;vc=c;}`,
     `precision mediump float;varying vec3 vc;void main(){gl_FragColor=vec4(vc,1.);}`);
   const buf=a=>{const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(a),gl.STATIC_DRAW);return b;};
-  const bP=buf(pos),bN=buf(nor),bC=buf(colr),bHP=buf(hotPos),bHN=buf(hotNor),bL=buf(lines);
+  const batches=Object.keys(B).map(k=>{const b=B[k]; let tex=null; if(k){tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,imgs[k]);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);}
+    return {n:b.pos.length/3,P:buf(b.pos),N:buf(b.nor),C:buf(b.col),T:buf(b.uv),tex};});
+  const bHP=buf(hotPos),bHN=buf(hotNor),bL=buf(lines);
   const hotC=buf(hotPos.map((_,i)=>[.12,.43,.9][i%3]));
   const attr=(pr,name,b,sz,stride,off)=>{const l=gl.getAttribLocation(pr,name);gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,sz,gl.FLOAT,false,stride||0,off||0);};
   let yaw=Math.atan2(0.5,0.82), pit=Math.asin(0.38/Math.hypot(.5,.82,.38)), dist=4.3*rad;
@@ -184,13 +196,15 @@ function mountGL(host,mesh,cur){
     const M=mat(w,h);
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1,1);
     gl.useProgram(prog); gl.uniformMatrix4fv(gl.getUniformLocation(prog,'m'),false,M); gl.uniform1f(gl.getUniformLocation(prog,'a'),1);
-    attr(prog,'p',bP,3);attr(prog,'n',bN,3);attr(prog,'c',bC,3); gl.drawArrays(gl.TRIANGLES,0,pos.length/3);
+    batches.forEach(b=>{ attr(prog,'p',b.P,3);attr(prog,'n',b.N,3);attr(prog,'c',b.C,3);attr(prog,'t',b.T,2);
+      gl.uniform1f(gl.getUniformLocation(prog,'ut'),b.tex?1:0); if(b.tex){gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,b.tex);gl.uniform1i(gl.getUniformLocation(prog,'tx'),0);}
+      gl.drawArrays(gl.TRIANGLES,0,b.n); });
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.useProgram(lprog); gl.uniformMatrix4fv(gl.getUniformLocation(lprog,'m'),false,M);
     attr(lprog,'p',bL,3,24,0);attr(lprog,'c',bL,3,24,12); gl.drawArrays(gl.LINES,0,lines.length/6);
     if(hotPos.length){ // the chosen piece again, only where something hides it
-      gl.useProgram(prog); gl.uniformMatrix4fv(gl.getUniformLocation(prog,'m'),false,M); gl.uniform1f(gl.getUniformLocation(prog,'a'),.4);
-      attr(prog,'p',bHP,3);attr(prog,'n',bHN,3);attr(prog,'c',hotC,3);
+      gl.useProgram(prog); gl.uniformMatrix4fv(gl.getUniformLocation(prog,'m'),false,M); gl.uniform1f(gl.getUniformLocation(prog,'a'),.4); gl.uniform1f(gl.getUniformLocation(prog,'ut'),0);
+      attr(prog,'p',bHP,3);attr(prog,'n',bHN,3);attr(prog,'c',hotC,3);attr(prog,'t',bHP,2);
       gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA); gl.depthFunc(gl.GREATER); gl.depthMask(false);
       gl.drawArrays(gl.TRIANGLES,0,hotPos.length/3);
       gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND);
@@ -224,7 +238,7 @@ async function main(){
     row('العميل','Client',h.c)+ (h.m?row('الملف','Model',h.m):'')+ row('المجموعة','Set',h.s)+
     row('القطعة','Part',h.n,'big')+ row('الطول (مم)','Length (mm)',f(h.l))+ row('العرض (مم)','Width (mm)',f(h.w))+ row('السمك (مم)','Thickness (mm)',f(h.t))+
     (h.x?row('الخامة','Material',h.x).replace('</span>',(h.k?`<i class="sw" style="background:#${h.k}"></i>`:'')+'</span>'):'')+ row('الكمية','Qty',h.q);
-  if(h.g){ try{ const mesh=await loadMesh(h.g); mountGL(document.querySelector('.iso'),mesh,h.i); }catch(e){} }
+  if(h.g){ try{ const mesh=await loadMesh(h.g); await mountGL(document.querySelector('.iso'),mesh,h.i); }catch(e){} }
   document.title=h.n+' - '+h.s;
 }
 main();
