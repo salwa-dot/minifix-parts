@@ -19,7 +19,7 @@
   .row b { color:var(--mute); font-weight:600; white-space:nowrap; }
   .row span { text-align:left; direction:ltr; unicode-bidi:plaintext; }
   .row.big span { font-size:17px; font-weight:700; }
-  .iso { max-width:380px; margin:0 auto 6px; }
+  .iso { max-width:420px; margin:0 auto 6px; }
   .sw { display:inline-block; width:14px; height:14px; border-radius:4px; vertical-align:-2px; margin-inline-start:6px; border:1px solid #0003; }
   .err { padding:24px; text-align:center; color:var(--mute); }
 </style>
@@ -125,10 +125,11 @@ async function main(){
   try{ h=await decode(d); }catch(e){ app.innerHTML='<div class="err">تعذر قراءة البيانات / Could not read the data</div>'; return; }
   MT=h.mt||{};
   await Promise.all(Object.keys(MT).map(k=>new Promise(res=>{const im=new Image(); im.onload=()=>{TOK[k]=1;res();}; im.onerror=()=>res(); im.src='textures/'+k+'.png';})));
+  const rimg=h.r?await new Promise(res=>{const im=new Image(); im.onload=()=>res(true); im.onerror=()=>res(false); im.src='renders/'+h.r+'.jpg';}):false;
   const f=x=>Number(x).toFixed(1);
   const cp=(h.u||[])[h.i]; const pkey=cp?tkey(cp):null;
   app.innerHTML =
-    `<div class="iso">${iso3d(h.u,h.i)}</div>`+
+    `<div class="iso">${rimg?`<img src="renders/${h.r}.jpg" alt="3D" style="width:100%;border-radius:10px;display:block">`:iso3d(h.u,h.i)}</div>`+
     `<div class="views"><figure>${drawView(h.u,h.i,0)}<figcaption>Front</figcaption></figure><figure>${drawView(h.u,h.i,1)}<figcaption>Side</figcaption></figure></div>`+
     `<div class="piece">${pieceSvg(h.l,h.w,pkey)}</div>`+
     row('العميل','Client',h.c)+ (h.m?row('الملف','Model',h.m):'')+ row('المجموعة','Set',h.s)+
