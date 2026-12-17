@@ -44,6 +44,10 @@ const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;',
 
 const col=p=>p[9]&&/^[0-9a-f]{6}$/i.test(p[9])?'#'+p[9]:'#fbf1c9';
 function shade(hex,k){ const n=parseInt(hex.slice(1),16); const c=[n>>16&255,n>>8&255,n&255].map(v=>Math.max(0,Math.min(255,Math.round(v*k)))); return `rgb(${c[0]},${c[1]},${c[2]})`; }
+let MT={},TOK={},PID=0;
+const tkey=p=>p[10]&&TOK[p[10]]?p[10]:null;
+function texDef(key,id,tr){ const [tw,th]=MT[key]||[60,60]; const w=Math.max(tw,2),h=Math.max(th,2);
+  return `<pattern id="${id}" patternUnits="userSpaceOnUse" width="${w}" height="${h}" patternTransform="${tr}"><image href="textures/${key}.png" width="${w}" height="${h}" preserveAspectRatio="none"/></pattern>`; }
 // 3D view: orthographic camera from the front-right-top, faces sorted far to near
 function iso3d(u,cur){
   if(!u||!u.length) return '';
@@ -52,18 +56,21 @@ function iso3d(u,cur){
   const r=[Math.cos(th),Math.sin(th),0];
   const up=[-Math.sin(ph)*Math.sin(th),Math.sin(ph)*Math.cos(th),Math.cos(ph)];
   const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+  const E=[[1,0,0],[0,1,0],[0,0,1]];
   const faces=[];
   u.forEach((p,i)=>{
     const [x0,x1,y0,y1,z0,z1]=[p[3],p[4],p[5],p[6],p[7],p[8]];
-    const hot=i===cur, base=hot?'#1f6fd1':col(p);
-    const quads=[ // [points, light]
-      [[[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]],1.0],   // top
-      [[[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1]],0.82],  // front
-      [[[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1]],0.64]   // right
+    const hot=i===cur, base=col(p), key=tkey(p);
+    const ext=[x1-x0,y1-y0,z1-z0];
+    const quads=[ // [points, light, origin, axis index a, axis index b]
+      [[[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]],1.0,[x0,y0,z1],0,1],   // top
+      [[[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1]],0.82,[x0,y0,z0],0,2],  // front
+      [[[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1]],0.64,[x1,y0,z0],1,2]   // right
     ];
-    quads.forEach(([pts,k])=>{
+    quads.forEach(([pts,k,o,ia,ib])=>{
       const c=[0,1,2].map(a=>pts.reduce((s,q)=>s+q[a],0)/4);
-      faces.push({pts:pts.map(q=>[dot(q,r),dot(q,up)]),depth:dot(c,d)+(hot?0.001:0),fill:shade(base,k),hot});
+      if(ext[ia]<ext[ib]){ var tmp=ia; ia=ib; ib=tmp; }   // grain runs along the longer side of the face
+      faces.push({pts:pts.map(q=>[dot(q,r),dot(q,up)]),depth:dot(c,d)+(hot?0.001:0),k,hot,base,key,o,A:E[ia],B:E[ib]});
     });
   });
   faces.sort((a,b)=>a.depth-b.depth);
@@ -71,25 +78,40 @@ function iso3d(u,cur){
   faces.forEach(f=>f.pts.forEach(q=>{mnx=Math.min(mnx,q[0]);mxx=Math.max(mxx,q[0]);mny=Math.min(mny,q[1]);mxy=Math.max(mxy,q[1]);}));
   const W=320,H=320,pad=10,s=Math.min((W-2*pad)/(mxx-mnx),(H-2*pad)/(mxy-mny));
   const ox=(W-(mxx-mnx)*s)/2, oy=(H-(mxy-mny)*s)/2;
-  const P=q=>`${(ox+(q[0]-mnx)*s).toFixed(1)},${(H-oy-(q[1]-mny)*s).toFixed(1)}`;
-  const g=faces.map(f=>`<polygon points="${f.pts.map(P).join(' ')}" fill="${f.fill}" fill-opacity="1" stroke="${f.hot?'#0b3d82':'#000000aa'}" stroke-width="${f.hot?1.2:.7}" stroke-linejoin="round"/>`).join('');
-  const ol=faces.filter(f=>f.hot).map(f=>`<polygon points="${f.pts.map(P).join(' ')}" fill="none" stroke="#1f6fd1" stroke-width="1.6" stroke-dasharray="4 2" stroke-linejoin="round"/>`).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="3D">${g}${ol}</svg>`;
+  const X=q=>ox+(q[0]-mnx)*s, Y=q=>H-oy-(q[1]-mny)*s;
+  const P=q=>`${X(q).toFixed(1)},${Y(q).toFixed(1)}`;
+  let defs='',g='';
+  faces.forEach(f=>{
+    const pts=f.pts.map(P).join(' ');
+    let fill=shade(f.base,f.k);
+    if(f.key){ const id='p'+(PID++); const sc=v=>[dot(v,r)*s,-dot(v,up)*s]; const a=sc(f.A),b=sc(f.B);
+      const oq=[dot(f.o,r),dot(f.o,up)];
+      defs+=texDef(f.key,id,`matrix(${a[0]} ${a[1]} ${b[0]} ${b[1]} ${X(oq).toFixed(2)} ${Y(oq).toFixed(2)})`); fill=`url(#${id})`; }
+    g+=`<polygon points="${pts}" fill="${fill}" stroke="${f.hot?'#0b3d82':'#000000aa'}" stroke-width="${f.hot?1.2:.7}" stroke-linejoin="round"/>`;
+    if(f.key&&f.k<1) g+=`<polygon points="${pts}" fill="#000" fill-opacity="${(1-f.k).toFixed(2)}"/>`;
+    if(f.hot) g+=`<polygon points="${pts}" fill="#1f6fd1" fill-opacity=".38"/>`;
+  });
+  const ol=faces.filter(f=>f.hot).map(f=>`<polygon points="${f.pts.map(P).join(' ')}" fill="none" stroke="#1f6fd1" stroke-width="1.8" stroke-dasharray="4 2" stroke-linejoin="round"/>`).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="3D"><defs>${defs}</defs>${g}${ol}</svg>`;
 }
-// u rows: [l,w,t,x0,x1,y0,y1,z0,z1,colour] (cm). view: 0 = front (x,z), 1 = side (y,z)
+// u rows: [l,w,t,x0,x1,y0,y1,z0,z1,colour,texKey] (cm). view: 0 = front (x,z), 1 = side (y,z)
 function drawView(u,cur,kind){
   if(!u||!u.length) return '';
   const ai = kind===0 ? 3 : 5, bi = kind===0 ? 4 : 6;
   let maxA=0,maxZ=0; u.forEach(p=>{maxA=Math.max(maxA,p[bi]);maxZ=Math.max(maxZ,p[8]);});
   const W=200,H=240,pad=8, s=Math.min((W-2*pad)/maxA,(H-2*pad)/maxZ);
+  let defs='';
   const rect=(p,hot)=>{ const x=pad+p[ai]*s, w=Math.max((p[bi]-p[ai])*s,1.6), h=Math.max((p[8]-p[7])*s,1.6), y=H-pad-p[8]*s;
-    return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${hot?'var(--blue)':col(p)}" stroke="${hot?'var(--blue)':'#00000055'}" stroke-width="${hot?1.2:.7}"/>`; };
+    let fill=col(p), key=tkey(p), extra='';
+    if(key){ const id='p'+(PID++); const rot=h>w?'rotate(90) ':''; defs+=texDef(key,id,`translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${s}) ${rot}`); fill=`url(#${id})`; }
+    if(hot) extra=`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="#1f6fd1" fill-opacity="${key?.4:1}" stroke="var(--blue)" stroke-width="1.4"/>`;
+    return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${fill}" stroke="#00000055" stroke-width=".7"/>`+extra; };
   let g=''; u.forEach((p,i)=>{ if(i!==cur) g+=rect(p,false); }); if(u[cur]) g+=rect(u[cur],true);
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${kind===0?'front':'side'}">${g}</svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${kind===0?'front':'side'}"><defs>${defs}</defs>${g}</svg>`;
 }
-function pieceSvg(l,w){
+function pieceSvg(l,w,key){
   const W=300,H=110,pad=26, s=Math.min((W-2*pad)/l,(H-2*pad)/w), pw=l*s, ph=w*s, x=(W-pw)/2, y=(H-ph)/2;
-  return `<svg viewBox="0 0 ${W} ${H}"><rect x="${x}" y="${y}" width="${pw}" height="${ph}" fill="var(--blue)" opacity=".9" rx="2"/>
+  return `<svg viewBox="0 0 ${W} ${H}">${key?`<defs>${texDef(key,'pp',`translate(${x} ${y}) scale(${s*10}) ${w>l?'rotate(90)':''}`)}</defs><rect x="${x}" y="${y}" width="${pw}" height="${ph}" fill="url(#pp)" stroke="#0007"/>`:`<rect x="${x}" y="${y}" width="${pw}" height="${ph}" fill="var(--blue)" opacity=".9" rx="2"/>`}
   <text x="${W/2}" y="${y-7}" text-anchor="middle" font-size="12" fill="var(--ink)">${l}</text>
   <text x="${x+pw+8}" y="${H/2+4}" font-size="12" fill="var(--ink)">${w}</text></svg>`;
 }
@@ -101,11 +123,14 @@ async function main(){
   if(!d){ app.innerHTML='<div class="err">لا توجد بيانات / No data</div>'; return; }
   let h;
   try{ h=await decode(d); }catch(e){ app.innerHTML='<div class="err">تعذر قراءة البيانات / Could not read the data</div>'; return; }
+  MT=h.mt||{};
+  await Promise.all(Object.keys(MT).map(k=>new Promise(res=>{const im=new Image(); im.onload=()=>{TOK[k]=1;res();}; im.onerror=()=>res(); im.src='textures/'+k+'.png';})));
   const f=x=>Number(x).toFixed(1);
+  const cp=(h.u||[])[h.i]; const pkey=cp?tkey(cp):null;
   app.innerHTML =
     `<div class="iso">${iso3d(h.u,h.i)}</div>`+
     `<div class="views"><figure>${drawView(h.u,h.i,0)}<figcaption>Front</figcaption></figure><figure>${drawView(h.u,h.i,1)}<figcaption>Side</figcaption></figure></div>`+
-    `<div class="piece">${pieceSvg(h.l,h.w)}</div>`+
+    `<div class="piece">${pieceSvg(h.l,h.w,pkey)}</div>`+
     row('العميل','Client',h.c)+ (h.m?row('الملف','Model',h.m):'')+ row('المجموعة','Set',h.s)+
     row('القطعة','Part',h.n,'big')+ row('الطول (مم)','Length (mm)',f(h.l))+ row('العرض (مم)','Width (mm)',f(h.w))+ row('السمك (مم)','Thickness (mm)',f(h.t))+
     (h.x?row('الخامة','Material',h.x).replace('</span>',(h.k?`<i class="sw" style="background:#${h.k}"></i>`:'')+'</span>'):'')+ row('الكمية','Qty',h.q);
