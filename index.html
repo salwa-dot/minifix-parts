@@ -19,6 +19,8 @@
   .row b { color:var(--mute); font-weight:600; white-space:nowrap; }
   .row span { text-align:left; direction:ltr; unicode-bidi:plaintext; }
   .row.big span { font-size:17px; font-weight:700; }
+  .iso { max-width:380px; margin:0 auto 6px; }
+  .sw { display:inline-block; width:14px; height:14px; border-radius:4px; vertical-align:-2px; margin-inline-start:6px; border:1px solid #0003; }
   .err { padding:24px; text-align:center; color:var(--mute); }
 </style>
 </head>
@@ -40,14 +42,47 @@ async function decode(d){
 }
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
-// u rows: [l,w,t,x0,x1,y0,y1,z0,z1] (cm). view: 0 = front (x,z), 1 = side (y,z)
+const col=p=>p[9]&&/^[0-9a-f]{6}$/i.test(p[9])?'#'+p[9]:'#fbf1c9';
+function shade(hex,k){ const n=parseInt(hex.slice(1),16); const c=[n>>16&255,n>>8&255,n&255].map(v=>Math.max(0,Math.min(255,Math.round(v*k)))); return `rgb(${c[0]},${c[1]},${c[2]})`; }
+// 3D view: orthographic camera from the front-right-top, faces sorted far to near
+function iso3d(u,cur){
+  if(!u||!u.length) return '';
+  const th=38*Math.PI/180, ph=24*Math.PI/180;
+  const d=[Math.cos(ph)*Math.sin(th),-Math.cos(ph)*Math.cos(th),Math.sin(ph)];
+  const r=[Math.cos(th),Math.sin(th),0];
+  const up=[-Math.sin(ph)*Math.sin(th),Math.sin(ph)*Math.cos(th),Math.cos(ph)];
+  const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+  const faces=[];
+  u.forEach((p,i)=>{
+    const [x0,x1,y0,y1,z0,z1]=[p[3],p[4],p[5],p[6],p[7],p[8]];
+    const hot=i===cur, base=hot?'#1f6fd1':col(p);
+    const quads=[ // [points, light]
+      [[[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]],1.0],   // top
+      [[[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1]],0.82],  // front
+      [[[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1]],0.64]   // right
+    ];
+    quads.forEach(([pts,k])=>{
+      const c=[0,1,2].map(a=>pts.reduce((s,q)=>s+q[a],0)/4);
+      faces.push({pts:pts.map(q=>[dot(q,r),dot(q,up)]),depth:dot(c,d)+(hot?0.001:0),fill:shade(base,k),hot});
+    });
+  });
+  faces.sort((a,b)=>a.depth-b.depth);
+  let mnx=1e9,mxx=-1e9,mny=1e9,mxy=-1e9;
+  faces.forEach(f=>f.pts.forEach(q=>{mnx=Math.min(mnx,q[0]);mxx=Math.max(mxx,q[0]);mny=Math.min(mny,q[1]);mxy=Math.max(mxy,q[1]);}));
+  const W=320,H=320,pad=10,s=Math.min((W-2*pad)/(mxx-mnx),(H-2*pad)/(mxy-mny));
+  const ox=(W-(mxx-mnx)*s)/2, oy=(H-(mxy-mny)*s)/2;
+  const P=q=>`${(ox+(q[0]-mnx)*s).toFixed(1)},${(H-oy-(q[1]-mny)*s).toFixed(1)}`;
+  const g=faces.map(f=>`<polygon points="${f.pts.map(P).join(' ')}" fill="${f.fill}" fill-opacity="${f.hot?1:.55}" stroke="${f.hot?'#0b3d82':'#00000066'}" stroke-width="${f.hot?1.2:.6}" stroke-linejoin="round"/>`).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="3D">${g}</svg>`;
+}
+// u rows: [l,w,t,x0,x1,y0,y1,z0,z1,colour] (cm). view: 0 = front (x,z), 1 = side (y,z)
 function drawView(u,cur,kind){
   if(!u||!u.length) return '';
   const ai = kind===0 ? 3 : 5, bi = kind===0 ? 4 : 6;
   let maxA=0,maxZ=0; u.forEach(p=>{maxA=Math.max(maxA,p[bi]);maxZ=Math.max(maxZ,p[8]);});
   const W=200,H=240,pad=8, s=Math.min((W-2*pad)/maxA,(H-2*pad)/maxZ);
   const rect=(p,hot)=>{ const x=pad+p[ai]*s, w=Math.max((p[bi]-p[ai])*s,1.6), h=Math.max((p[8]-p[7])*s,1.6), y=H-pad-p[8]*s;
-    return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${hot?'var(--blue)':'var(--cream)'}" stroke="${hot?'var(--blue)':'var(--stroke)'}" stroke-width="${hot?1.2:.8}"/>`; };
+    return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${hot?'var(--blue)':col(p)}" stroke="${hot?'var(--blue)':'#00000055'}" stroke-width="${hot?1.2:.7}"/>`; };
   let g=''; u.forEach((p,i)=>{ if(i!==cur) g+=rect(p,false); }); if(u[cur]) g+=rect(u[cur],true);
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${kind===0?'front':'side'}">${g}</svg>`;
 }
@@ -67,11 +102,12 @@ async function main(){
   try{ h=await decode(d); }catch(e){ app.innerHTML='<div class="err">تعذر قراءة البيانات / Could not read the data</div>'; return; }
   const f=x=>Number(x).toFixed(1);
   app.innerHTML =
+    `<div class="iso">${iso3d(h.u,h.i)}</div>`+
     `<div class="views"><figure>${drawView(h.u,h.i,0)}<figcaption>Front</figcaption></figure><figure>${drawView(h.u,h.i,1)}<figcaption>Side</figcaption></figure></div>`+
     `<div class="piece">${pieceSvg(h.l,h.w)}</div>`+
     row('العميل','Client',h.c)+ (h.m?row('الملف','Model',h.m):'')+ row('المجموعة','Set',h.s)+
     row('القطعة','Part',h.n,'big')+ row('الطول (مم)','Length (mm)',f(h.l))+ row('العرض (مم)','Width (mm)',f(h.w))+ row('السمك (مم)','Thickness (mm)',f(h.t))+
-    (h.x?row('الخامة','Material',h.x):'')+ row('الكمية','Qty',h.q);
+    (h.x?row('الخامة','Material',h.x).replace('</span>',(h.k?`<i class="sw" style="background:#${h.k}"></i>`:'')+'</span>'):'')+ row('الكمية','Qty',h.q);
   document.title=h.n+' - '+h.s;
 }
 main();
