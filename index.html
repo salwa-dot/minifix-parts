@@ -47,7 +47,7 @@ function shade(hex,k){ const n=parseInt(hex.slice(1),16); const c=[n>>16&255,n>>
 // 3D view: orthographic camera from the front-right-top, faces sorted far to near
 function iso3d(u,cur){
   if(!u||!u.length) return '';
-  const th=38*Math.PI/180, ph=24*Math.PI/180;
+  const th=30*Math.PI/180, ph=20*Math.PI/180;
   const d=[Math.cos(ph)*Math.sin(th),-Math.cos(ph)*Math.cos(th),Math.sin(ph)];
   const r=[Math.cos(th),Math.sin(th),0];
   const up=[-Math.sin(ph)*Math.sin(th),Math.sin(ph)*Math.cos(th),Math.cos(ph)];
@@ -72,8 +72,9 @@ function iso3d(u,cur){
   const W=320,H=320,pad=10,s=Math.min((W-2*pad)/(mxx-mnx),(H-2*pad)/(mxy-mny));
   const ox=(W-(mxx-mnx)*s)/2, oy=(H-(mxy-mny)*s)/2;
   const P=q=>`${(ox+(q[0]-mnx)*s).toFixed(1)},${(H-oy-(q[1]-mny)*s).toFixed(1)}`;
-  const g=faces.map(f=>`<polygon points="${f.pts.map(P).join(' ')}" fill="${f.fill}" fill-opacity="${f.hot?1:.55}" stroke="${f.hot?'#0b3d82':'#00000066'}" stroke-width="${f.hot?1.2:.6}" stroke-linejoin="round"/>`).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="3D">${g}</svg>`;
+  const g=faces.map(f=>`<polygon points="${f.pts.map(P).join(' ')}" fill="${f.fill}" fill-opacity="1" stroke="${f.hot?'#0b3d82':'#000000aa'}" stroke-width="${f.hot?1.2:.7}" stroke-linejoin="round"/>`).join('');
+  const ol=faces.filter(f=>f.hot).map(f=>`<polygon points="${f.pts.map(P).join(' ')}" fill="none" stroke="#1f6fd1" stroke-width="1.6" stroke-dasharray="4 2" stroke-linejoin="round"/>`).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="3D">${g}${ol}</svg>`;
 }
 // u rows: [l,w,t,x0,x1,y0,y1,z0,z1,colour] (cm). view: 0 = front (x,z), 1 = side (y,z)
 function drawView(u,cur,kind){
