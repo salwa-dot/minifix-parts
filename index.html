@@ -137,15 +137,25 @@ async function mountGL(host,mesh,cur,opt){
   const hotPos=[],hotNor=[],lines=[]; let total=0;
   const hexc=h=>[parseInt(h.slice(0,2),16)/255,parseInt(h.slice(2,4),16)/255,parseInt(h.slice(4,6),16)/255];
   let mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9];
+  // exploded view: every piece slides out along its own thin axis (thickness direction)
+  const OFF=mesh.p.map(()=>[0,0,0]);
+  if(opt.explode){
+    const bb=mesh.p.map(p=>{ if(p.d&&!showDoors) return null; const a=[1e9,1e9,1e9],b=[-1e9,-1e9,-1e9];
+      (p.m||[]).forEach(g=>{const V=g.v; for(let i=0;i<V.length;i+=3) for(let k=0;k<3;k++){a[k]=Math.min(a[k],V[i+k]/10);b[k]=Math.max(b[k],V[i+k]/10);}}); return isFinite(a[0])?[a,b]:null; });
+    const A=[1e9,1e9,1e9],Z=[-1e9,-1e9,-1e9]; bb.forEach(x=>{if(x)for(let k=0;k<3;k++){A[k]=Math.min(A[k],x[0][k]);Z[k]=Math.max(Z[k],x[1][k]);}});
+    const C0=[0,1,2].map(k=>(A[k]+Z[k])/2), R0=Math.hypot(Z[0]-A[0],Z[1]-A[1],Z[2]-A[2])/2;
+    bb.forEach((x,i)=>{ if(!x) return; const sz=[0,1,2].map(k=>x[1][k]-x[0][k]); let ax=0; for(let k=1;k<3;k++) if(sz[k]<sz[ax]) ax=k;
+      const pc=(x[0][ax]+x[1][ax])/2, d=pc-C0[ax], sg=d<0?-1:1; OFF[i][ax]=d*0.7+sg*R0*0.1; });
+  }
   mesh.p.forEach((p,pi)=>{
     if(p.d&&!showDoors) return;
-    const hot=pi===cur;
+    const hot=pi===cur, of=OFF[pi];
     (p.m||[]).forEach(g=>{
       const V=g.v,T=g.t,U=g.u||[], bk=(g.x&&imgs[g.x])?g.x:'', bb=bt(bk);
       const c0=hexc(/^[0-9a-f]{6}$/i.test(g.c||'')?g.c:'d8c79a');
       const col=hot?[c0[0]*.45+.12,c0[1]*.45+.30,c0[2]*.45+.65]:c0;
       for(let i=0;i<T.length;i+=3){
-        const ids=[T[i],T[i+1],T[i+2]], q=ids.map(k=>[V[k*3]/10,V[k*3+1]/10,V[k*3+2]/10]);
+        const ids=[T[i],T[i+1],T[i+2]], q=ids.map(k=>[V[k*3]/10+of[0],V[k*3+1]/10+of[1],V[k*3+2]/10+of[2]]);
         const u=[q[1][0]-q[0][0],q[1][1]-q[0][1],q[1][2]-q[0][2]],v=[q[2][0]-q[0][0],q[2][1]-q[0][1],q[2][2]-q[0][2]];
         let n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]]; const L=Math.hypot(...n)||1; n=n.map(x=>x/L);
         ids.forEach((k,j)=>{ bb.pos.push(...q[j]); bb.nor.push(...n); bb.col.push(...col); bb.uv.push((U[k*2]||0)/1000,(U[k*2+1]||0)/1000); total++;
@@ -154,7 +164,7 @@ async function mountGL(host,mesh,cur,opt){
       }
     });
     const E=p.e||[], lc=hot?[.1,.35,.85]:[.12,.1,.08];
-    for(let i=0;i+5<E.length;i+=6) lines.push(E[i]/10,E[i+1]/10,E[i+2]/10,...lc,E[i+3]/10,E[i+4]/10,E[i+5]/10,...lc);
+    for(let i=0;i+5<E.length;i+=6) lines.push(E[i]/10+of[0],E[i+1]/10+of[1],E[i+2]/10+of[2],...lc,E[i+3]/10+of[0],E[i+4]/10+of[1],E[i+5]/10+of[2],...lc);
   });
   if(!total) throw 0;
   const ctr=[0,1,2].map(k=>(mn[k]+mx[k])/2), rad=Math.hypot(mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2])/2;
@@ -198,13 +208,6 @@ async function mountGL(host,mesh,cur,opt){
     gl.disable(gl.POLYGON_OFFSET_FILL);
     if(lines.length){ gl.useProgram(lprog); gl.uniformMatrix4fv(gl.getUniformLocation(lprog,'m'),false,M);
       attr(lprog,'p',bL,3,24,0);attr(lprog,'c',bL,3,24,12); gl.drawArrays(gl.LINES,0,lines.length/6); }
-    if(hotPos.length){ // the chosen piece again, only where something hides it
-      gl.useProgram(prog); gl.uniformMatrix4fv(gl.getUniformLocation(prog,'m'),false,M); gl.uniform1f(gl.getUniformLocation(prog,'a'),.4); gl.uniform1f(gl.getUniformLocation(prog,'ut'),0);
-      attr(prog,'p',bHP,3);attr(prog,'n',bHN,3);attr(prog,'c',hotC,3);attr(prog,'t',bHP,2);
-      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA); gl.depthFunc(gl.GREATER); gl.depthMask(false);
-      gl.drawArrays(gl.TRIANGLES,0,hotPos.length/3);
-      gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND);
-    }
   }
   draw(); window.addEventListener('resize',draw);
   if(opt.ortho) return;
@@ -229,6 +232,7 @@ async function main(){
   const f=x=>Number(x).toFixed(1);
   const cp=(h.u||[])[h.i]; const pkey=cp?tkey(cp):null;
   app.innerHTML =
+    `<div class="vsel" id="vsel" style="display:none;text-align:center;margin:0 0 8px"><select id="vmode" style="font-size:16px;padding:8px 12px;border-radius:8px;border:1px solid #ccc"><option value="0">منظور غير مفكك / Assembled</option><option value="1">منظور مفكك / Exploded</option></select></div>`+
     `<div class="iso">${rimg?`<img src="renders/${h.r}.jpg" alt="3D" style="width:100%;border-radius:10px;display:block">`:iso3d(h.u,h.i)}</div>`+
     `<div class="views"><figure><div id="vf0">${drawView(h.u,h.i,0)}</div><figcaption>Front</figcaption></figure><figure><div id="vf1">${drawView(h.u,h.i,1)}</div><figcaption>Side</figcaption></figure></div>`+
     `<div class="piece">${pieceSvg(h.l,h.w,pkey)}</div>`+
@@ -236,6 +240,7 @@ async function main(){
     row('القطعة','Part',h.n,'big')+ row('الطول (مم)','Length (mm)',f(h.l))+ row('العرض (مم)','Width (mm)',f(h.w))+ row('السمك (مم)','Thickness (mm)',f(h.t))+
     (h.x?row('الخامة','Material',h.x).replace('</span>',(h.k?`<i class="sw" style="background:#${h.k}"></i>`:'')+'</span>'):'')+ row('الكمية','Qty',h.q);
   if(h.g){ try{ const mesh=await loadMesh(h.g); await mountGL(document.querySelector('.iso'),mesh,h.i);
+      const vs=document.getElementById('vsel'); vs.style.display='block'; document.getElementById('vmode').onchange=e=>{ mountGL(document.querySelector('.iso'),mesh,h.i,{explode:e.target.value==='1'}).catch(()=>{}); };
       await mountGL(document.getElementById('vf0'),mesh,h.i,{ortho:true,yaw:0,pit:0,aspect:'5/6'});
       await mountGL(document.getElementById('vf1'),mesh,h.i,{ortho:true,yaw:Math.PI/2,pit:0,side:true,aspect:'5/6'}); }catch(e){} }
   document.title=h.n+' - '+h.s;
