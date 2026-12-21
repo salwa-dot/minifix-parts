@@ -40,6 +40,7 @@ async function decode(d){
   }
   return JSON.parse(new TextDecoder().decode(u8));
 }
+const ASSET_CACHE_BUST=Date.now();
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
 const col=p=>p[9]&&/^[0-9a-f]{6}$/i.test(p[9])?'#'+p[9]:'#fbf1c9';
@@ -47,7 +48,7 @@ function shade(hex,k){ const n=parseInt(hex.slice(1),16); const c=[n>>16&255,n>>
 let MT={},TOK={},PID=0;
 const tkey=p=>p[10]&&TOK[p[10]]?p[10]:null;
 function texDef(key,id,tr){ const [tw,th]=MT[key]||[60,60]; const w=Math.max(tw,2),h=Math.max(th,2);
-  return `<pattern id="${id}" patternUnits="userSpaceOnUse" width="${w}" height="${h}" patternTransform="${tr}"><image href="textures/${key}.png" width="${w}" height="${h}" preserveAspectRatio="none"/></pattern>`; }
+  return `<pattern id="${id}" patternUnits="userSpaceOnUse" width="${w}" height="${h}" patternTransform="${tr}"><image href="textures/${key}.png?v=${ASSET_CACHE_BUST}" width="${w}" height="${h}" preserveAspectRatio="none"/></pattern>`; }
 // 3D view: orthographic camera from the front-right-top, faces sorted far to near
 function iso3d(u,cur){
   if(!u||!u.length) return '';
@@ -132,7 +133,7 @@ async function mountGL(host,mesh,cur,opt){
   const showDoors=!!(mesh.p[cur]&&mesh.p[cur].d)||!!opt.explode;   // exploded view shows everything, doors too
   const MTX=mesh.mt||{}; const imgs={};
   const need=new Set(); mesh.p.forEach(p=>(p.m||[]).forEach(g=>{if(g.x) need.add(g.x);}));
-  await Promise.all([...need].map(k=>new Promise(r=>{const im=new Image(); im.onload=()=>{imgs[k]=im;r();}; im.onerror=()=>r(); im.src='textures/'+k+'.png';})));
+  await Promise.all([...need].map(k=>new Promise(r=>{const im=new Image(); im.onload=()=>{imgs[k]=im;r();}; im.onerror=()=>r(); im.src='textures/'+k+'.png?v='+ASSET_CACHE_BUST;})));
   const B={}; const bt=k=>B[k]||(B[k]={pos:[],nor:[],col:[],uv:[]});
   const hotPos=[],hotNor=[],lines=[]; let total=0;
   const hexc=h=>[parseInt(h.slice(0,2),16)/255,parseInt(h.slice(2,4),16)/255,parseInt(h.slice(4,6),16)/255];
@@ -249,7 +250,7 @@ async function main(){
   let h;
   try{ h=await decode(d); }catch(e){ app.innerHTML='<div class="err">تعذر قراءة البيانات / Could not read the data</div>'; return; }
   MT=h.mt||{};
-  await Promise.all(Object.keys(MT).map(k=>new Promise(res=>{const im=new Image(); im.onload=()=>{TOK[k]=1;res();}; im.onerror=()=>res(); im.src='textures/'+k+'.png';})));
+  await Promise.all(Object.keys(MT).map(k=>new Promise(res=>{const im=new Image(); im.onload=()=>{TOK[k]=1;res();}; im.onerror=()=>res(); im.src='textures/'+k+'.png?v='+ASSET_CACHE_BUST;})));
   const rimg=h.r?await new Promise(res=>{const im=new Image(); im.onload=()=>res(true); im.onerror=()=>res(false); im.src='renders/'+h.r+'.jpg';}):false;
   const f=x=>Number(x).toFixed(1);
   const cp=(h.u||[])[h.i]; const pkey=cp?tkey(cp):null;
