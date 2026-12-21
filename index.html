@@ -193,7 +193,7 @@ async function mountGL(host,mesh,cur,opt){
   const mk=(vs,fs)=>{const p=gl.createProgram();[[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]].forEach(([t,src])=>{const sh=gl.createShader(t);gl.shaderSource(sh,src);gl.compileShader(sh);gl.attachShader(p,sh);});gl.linkProgram(p);return p;};
   const prog=mk(`attribute vec3 p;attribute vec3 n;attribute vec3 c;attribute vec2 t;uniform mat4 m;varying vec3 vc;varying float vl;varying vec2 vt;
     void main(){gl_Position=m*vec4(p,1.);vec3 L=normalize(vec3(.35,-.55,.75));vl=.52+.48*abs(dot(normalize(n),L));vc=c;vt=t;}`,
-    `precision mediump float;varying vec3 vc;varying float vl;varying vec2 vt;uniform float a;uniform float ut;uniform sampler2D tx;void main(){vec3 b=vc;if(ut>.5){vec3 tc=texture2D(tx,fract(vt)).rgb; b=(vc.b>vc.r+.25)?mix(tc,vc,.8):tc;}gl_FragColor=vec4(b*vl,a);}`);
+    `precision mediump float;varying vec3 vc;varying float vl;varying vec2 vt;uniform float a;uniform float ut;uniform sampler2D tx;void main(){vec3 b=vc;if(ut>.5){vec3 tc=texture2D(tx,fract(vt)).rgb; b=(vc.b>vc.r+.25)?mix(tc,vc,.28):tc;}gl_FragColor=vec4(b*vl,a);}`);
   const lprog=mk(`attribute vec3 p;attribute vec3 c;uniform mat4 m;varying vec3 vc;void main(){gl_Position=m*vec4(p,1.);gl_Position.z-=.0006*gl_Position.w;vc=c;}`,
     `precision mediump float;varying vec3 vc;void main(){gl_FragColor=vec4(vc,1.);}`);
   const buf=a=>{const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(a),gl.STATIC_DRAW);return b;};
