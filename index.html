@@ -129,7 +129,7 @@ async function mountGL(host,mesh,cur,opt){
   const cv=document.createElement('canvas'); cv.style.cssText='width:100%;aspect-ratio:'+(opt.aspect||'1/1')+';display:block;touch-action:'+(opt.ortho?'auto':'none')+';border-radius:10px';
   host.innerHTML=''; host.appendChild(cv);
   const gl=cv.getContext('webgl',{antialias:true}); if(!gl) throw 0;
-  const showDoors=!!(mesh.p[cur]&&mesh.p[cur].d);
+  const showDoors=!!(mesh.p[cur]&&mesh.p[cur].d)||!!opt.explode;   // exploded view shows everything, doors too
   const MTX=mesh.mt||{}; const imgs={};
   const need=new Set(); mesh.p.forEach(p=>(p.m||[]).forEach(g=>{if(g.x) need.add(g.x);}));
   await Promise.all([...need].map(k=>new Promise(r=>{const im=new Image(); im.onload=()=>{imgs[k]=im;r();}; im.onerror=()=>r(); im.src='textures/'+k+'.png';})));
@@ -165,8 +165,8 @@ async function mountGL(host,mesh,cur,opt){
       (p.m||[]).forEach(g=>{const V=g.v; for(let i=0;i<V.length;i+=3) for(let k=0;k<3;k++){a[k]=Math.min(a[k],V[i+k]/10);b[k]=Math.max(b[k],V[i+k]/10);}}); return isFinite(a[0])?[a,b]:null; });
     const A=[1e9,1e9,1e9],Z=[-1e9,-1e9,-1e9]; bb.forEach(x=>{if(x)for(let k=0;k<3;k++){A[k]=Math.min(A[k],x[0][k]);Z[k]=Math.max(Z[k],x[1][k]);}});
     const C0=[0,1,2].map(k=>(A[k]+Z[k])/2), R0=Math.hypot(Z[0]-A[0],Z[1]-A[1],Z[2]-A[2])/2;
-    bb.forEach((x,i)=>{ if(!x) return; const sz=[0,1,2].map(k=>x[1][k]-x[0][k]); let ax=0; for(let k=1;k<3;k++) if(sz[k]<sz[ax]) ax=k;
-      const pc=(x[0][ax]+x[1][ax])/2, d=pc-C0[ax], sg=d<0?-1:1; OFF[i][ax]=d*0.7+sg*R0*0.1; });
+    bb.forEach((x,i)=>{ if(!x) return; // radial: every piece moves away from the centre of the cabinet (50% of its distance from it), so doors, sides, top and base separate and small parts stay beside their door/drawer
+      for(let k=0;k<3;k++){ const pc=(x[0][k]+x[1][k])/2; OFF[i][k]=(pc-C0[k])*0.5; } });
   }
   mesh.p.forEach((p,pi)=>{
     if(p.d&&!showDoors) return;
