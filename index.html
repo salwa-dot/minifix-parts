@@ -137,6 +137,27 @@ async function mountGL(host,mesh,cur,opt){
   const hotPos=[],hotNor=[],lines=[]; let total=0;
   const hexc=h=>[parseInt(h.slice(0,2),16)/255,parseInt(h.slice(2,4),16)/255,parseInt(h.slice(4,6),16)/255];
   let mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9];
+  // auto view: pick the camera direction that shows the chosen piece best and hide the pieces standing in front of it
+  const HID=new Set(); let autoYaw=null,autoPit=null;
+  if(opt.auto&&!opt.ortho&&!opt.explode&&mesh.p[cur]){
+    const PB=mesh.p.map(p=>{ if(p.d&&!showDoors&&p!==mesh.p[cur]) return null; const a=[1e9,1e9,1e9],b=[-1e9,-1e9,-1e9];
+      (p.m||[]).forEach(g=>{const V=g.v; for(let i=0;i<V.length;i+=3) for(let k=0;k<3;k++){a[k]=Math.min(a[k],V[i+k]/10);b[k]=Math.max(b[k],V[i+k]/10);}}); return isFinite(a[0])?[a,b]:null; });
+    const H=PB[cur];
+    if(H){
+      const pts=[]; for(let ax=0;ax<3;ax++) for(const side of [0,1]){ const u=(ax+1)%3,v=(ax+2)%3;
+        for(let i=0;i<3;i++) for(let j=0;j<3;j++){ const p=[0,0,0]; p[ax]=H[side][ax]; p[u]=H[0][u]+(H[1][u]-H[0][u])*(i+.5)/3; p[v]=H[0][v]+(H[1][v]-H[0][v])*(j+.5)/3; pts.push({p,ax,sg:side?1:-1}); } }
+      const hit=(o,d,B)=>{ let t0=1e-4,t1=1e9; for(let k=0;k<3;k++){ if(Math.abs(d[k])<1e-9){ if(o[k]<B[0][k]+1e-3||o[k]>B[1][k]-1e-3) return false; } else { let a=(B[0][k]+1e-3-o[k])/d[k],b=(B[1][k]-1e-3-o[k])/d[k]; if(a>b)[a,b]=[b,a]; t0=Math.max(t0,a); t1=Math.min(t1,b); if(t0>t1) return false; } } return true; };
+      const dirOf=(y,pi)=>[Math.sin(y)*Math.cos(pi),-Math.cos(y)*Math.cos(pi),Math.sin(pi)];
+      const evalCam=(y,pi)=>{ const d=dirOf(y,pi); let vis=0,tot=0; const blk=new Array(PB.length).fill(0);
+        pts.forEach(q=>{ const n=[0,0,0]; n[q.ax]=q.sg; if(n[0]*d[0]+n[1]*d[1]+n[2]*d[2]<=0.05) return; tot++; let free=true;
+          PB.forEach((B,i)=>{ if(!B||i===cur) return; if(hit(q.p,d,B)){ free=false; blk[i]++; } }); if(free) vis++; });
+        return {score:tot?vis/tot:0,blk,tot}; };
+      const y0=Math.atan2(0.5,0.82), p0=Math.asin(0.38/Math.hypot(.5,.82,.38)); let best=null;
+      for(let k=0;k<8;k++) for(const pi of [p0,0.75,0.2]){ const y=y0+k*Math.PI/4; const r=evalCam(y,pi); const pen=(k?0.02:0)+(pi===p0?0:0.01); const sc=r.score-pen; if(!best||sc>best.sc+1e-9) best={sc,y,pi,r}; }
+      autoYaw=best.y; autoPit=best.pi;
+      best.r.blk.forEach((c,i)=>{ if(best.r.tot&&c/best.r.tot>=0.2) HID.add(i); });
+    }
+  }
   // exploded view: every piece slides out along its own thin axis (thickness direction)
   const OFF=mesh.p.map(()=>[0,0,0]);
   if(opt.explode){
@@ -149,6 +170,7 @@ async function mountGL(host,mesh,cur,opt){
   }
   mesh.p.forEach((p,pi)=>{
     if(p.d&&!showDoors) return;
+    if(HID.has(pi)) return;
     const hot=pi===cur, of=OFF[pi];
     (p.m||[]).forEach(g=>{
       const V=g.v,T=g.t,U=g.u||[], bk=(g.x&&imgs[g.x])?g.x:'', bb=bt(bk);
@@ -171,7 +193,7 @@ async function mountGL(host,mesh,cur,opt){
   const mk=(vs,fs)=>{const p=gl.createProgram();[[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]].forEach(([t,src])=>{const sh=gl.createShader(t);gl.shaderSource(sh,src);gl.compileShader(sh);gl.attachShader(p,sh);});gl.linkProgram(p);return p;};
   const prog=mk(`attribute vec3 p;attribute vec3 n;attribute vec3 c;attribute vec2 t;uniform mat4 m;varying vec3 vc;varying float vl;varying vec2 vt;
     void main(){gl_Position=m*vec4(p,1.);vec3 L=normalize(vec3(.35,-.55,.75));vl=.52+.48*abs(dot(normalize(n),L));vc=c;vt=t;}`,
-    `precision mediump float;varying vec3 vc;varying float vl;varying vec2 vt;uniform float a;uniform float ut;uniform sampler2D tx;void main(){vec3 b=vc;if(ut>.5){vec3 tc=texture2D(tx,fract(vt)).rgb; b=(vc.b>vc.r+.25)?mix(tc,vc,.5):tc;}gl_FragColor=vec4(b*vl,a);}`);
+    `precision mediump float;varying vec3 vc;varying float vl;varying vec2 vt;uniform float a;uniform float ut;uniform sampler2D tx;void main(){vec3 b=vc;if(ut>.5){vec3 tc=texture2D(tx,fract(vt)).rgb; b=(vc.b>vc.r+.25)?mix(tc,vc,.8):tc;}gl_FragColor=vec4(b*vl,a);}`);
   const lprog=mk(`attribute vec3 p;attribute vec3 c;uniform mat4 m;varying vec3 vc;void main(){gl_Position=m*vec4(p,1.);gl_Position.z-=.0006*gl_Position.w;vc=c;}`,
     `precision mediump float;varying vec3 vc;void main(){gl_FragColor=vec4(vc,1.);}`);
   const buf=a=>{const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(a),gl.STATIC_DRAW);return b;};
@@ -181,7 +203,7 @@ async function mountGL(host,mesh,cur,opt){
     return {n:b.pos.length/3,P:buf(b.pos),N:buf(b.nor),C:buf(b.col),T:buf(b.uv),tex};});
   const bHP=buf(hotPos),bHN=buf(hotNor),bL=buf(lines), hotC=buf(hotPos.map((_,i)=>[.12,.43,.9][i%3]));
   const attr=(pr,name,b,sz,stride,off)=>{const l=gl.getAttribLocation(pr,name);gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,sz,gl.FLOAT,false,stride||0,off||0);};
-  let yaw=opt.yaw!=null?opt.yaw:Math.atan2(0.5,0.82), pit=opt.pit!=null?opt.pit:Math.asin(0.38/Math.hypot(.5,.82,.38)), dist=opt.ortho?rad*4:4.3*rad;
+  let yaw=opt.yaw!=null?opt.yaw:(autoYaw!=null?autoYaw:Math.atan2(0.5,0.82)), pit=opt.pit!=null?opt.pit:(autoPit!=null?autoPit:Math.asin(0.38/Math.hypot(.5,.82,.38))), dist=opt.ortho?rad*4:4.3*rad;
   const ext=opt.ortho?(opt.side?[mx[1]-mn[1],mx[2]-mn[2]]:[mx[0]-mn[0],mx[2]-mn[2]]):null;
   function mat(w,h){
     const near=rad*0.1, far=rad*14, asp=w/h; let P;
@@ -232,15 +254,15 @@ async function main(){
   const f=x=>Number(x).toFixed(1);
   const cp=(h.u||[])[h.i]; const pkey=cp?tkey(cp):null;
   app.innerHTML =
-    `<div class="vsel" id="vsel" style="display:none;text-align:center;margin:0 0 8px"><select id="vmode" style="font-size:16px;padding:8px 12px;border-radius:8px;border:1px solid #ccc"><option value="0">منظور غير مفكك / Assembled</option><option value="1">منظور مفكك / Exploded</option></select></div>`+
+    `<div class="vsel" id="vsel" style="display:none;text-align:center;margin:0 0 8px"><select id="vmode" style="font-size:16px;padding:8px 12px;border-radius:8px;border:1px solid #ccc"><option value="a">تلقائي: القطعة ظاهرة / Auto</option><option value="0">منظور غير مفكك / Assembled</option><option value="1">منظور مفكك / Exploded</option></select></div>`+
     `<div class="iso">${rimg?`<img src="renders/${h.r}.jpg" alt="3D" style="width:100%;border-radius:10px;display:block">`:iso3d(h.u,h.i)}</div>`+
     `<div class="views"><figure><div id="vf0">${drawView(h.u,h.i,0)}</div><figcaption>Front</figcaption></figure><figure><div id="vf1">${drawView(h.u,h.i,1)}</div><figcaption>Side</figcaption></figure></div>`+
     `<div class="piece">${pieceSvg(h.l,h.w,pkey)}</div>`+
     row('العميل','Client',h.c)+ (h.m?row('الملف','Model',h.m):'')+ row('المجموعة','Set',h.s)+
     row('القطعة','Part',h.n,'big')+ row('الطول (مم)','Length (mm)',f(h.l))+ row('العرض (مم)','Width (mm)',f(h.w))+ row('السمك (مم)','Thickness (mm)',f(h.t))+
     (h.x?row('الخامة','Material',h.x).replace('</span>',(h.k?`<i class="sw" style="background:#${h.k}"></i>`:'')+'</span>'):'')+ row('الكمية','Qty',h.q);
-  if(h.g){ try{ const mesh=await loadMesh(h.g); await mountGL(document.querySelector('.iso'),mesh,h.i);
-      const vs=document.getElementById('vsel'); vs.style.display='block'; document.getElementById('vmode').onchange=e=>{ mountGL(document.querySelector('.iso'),mesh,h.i,{explode:e.target.value==='1'}).catch(()=>{}); };
+  if(h.g){ try{ const mesh=await loadMesh(h.g); await mountGL(document.querySelector('.iso'),mesh,h.i,{auto:true});
+      const vs=document.getElementById('vsel'); vs.style.display='block'; document.getElementById('vmode').onchange=e=>{ mountGL(document.querySelector('.iso'),mesh,h.i,{explode:e.target.value==='1',auto:e.target.value==='a'}).catch(()=>{}); };
       await mountGL(document.getElementById('vf0'),mesh,h.i,{ortho:true,yaw:0,pit:0,aspect:'5/6'});
       await mountGL(document.getElementById('vf1'),mesh,h.i,{ortho:true,yaw:Math.PI/2,pit:0,side:true,aspect:'5/6'}); }catch(e){} }
   document.title=h.n+' - '+h.s;
