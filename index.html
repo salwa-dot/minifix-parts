@@ -260,7 +260,7 @@ async function main(){
     `<div class="views"><figure><div id="vf0">${drawView(h.u,h.i,0)}</div><figcaption>Front</figcaption></figure><figure><div id="vf1">${drawView(h.u,h.i,1)}</div><figcaption>Side</figcaption></figure></div>`+
     `<div class="piece">${pieceSvg(h.l,h.w,pkey)}</div>`+
     row('العميل','Client',h.c)+ (h.m?row('الملف','Model',h.m):'')+ row('المجموعة','Set',h.s)+
-    row('القطعة','Part',h.n,'big')+ row('الطول (مم)','Length (mm)',f(h.l))+ row('العرض (مم)','Width (mm)',f(h.w))+ row('السمك (مم)','Thickness (mm)',f(h.t))+
+    row('القطعة','Part',h.n,'big')+(h.o?row('الرقم في الكات ليست','Cut list NO',h.o):'')+ row('الطول (مم)','Length (mm)',f(h.l))+ row('العرض (مم)','Width (mm)',f(h.w))+ row('السمك (مم)','Thickness (mm)',f(h.t))+
     (h.x?row('الخامة','Material',h.x).replace('</span>',(h.k?`<i class="sw" style="background:#${h.k}"></i>`:'')+'</span>'):'')+ row('الكمية','Qty',h.q);
   if(h.g){ try{ const mesh=await loadMesh(h.g); await mountGL(document.querySelector('.iso'),mesh,h.i,{auto:true});
       const vs=document.getElementById('vsel'); vs.style.display='block'; document.getElementById('vmode').onchange=e=>{ mountGL(document.querySelector('.iso'),mesh,h.i,{explode:e.target.value==='1',auto:e.target.value==='a'}).catch(()=>{}); };
